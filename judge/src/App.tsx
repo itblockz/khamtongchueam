@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { SegmentError, segment, segmentWithHints, uploadGame, type WordChecked, type WordHint } from './api'
-import { setSoundOn, soundOn, timeUp, unlockAudio } from './sound'
+import { SOUNDS, eliminated, setSoundEnabled, soundEnabled, timeUp, trySound, unlockAudio, type SoundId } from './sound'
 import {
   deleteAccount,
   pullGames,
@@ -974,7 +974,12 @@ function Play({
     return () => window.clearInterval(id)
   }, [timer, settings.seconds])
 
-  const [sound, setSound] = useState(soundOn)
+  const [sounds, setSounds] = useState<Record<SoundId, boolean>>(() => ({
+    timeUp: soundEnabled('timeUp'),
+    elimination: soundEnabled('elimination'),
+  }))
+  const [soundsOpen, setSoundsOpen] = useState(false)
+  const anySound = SOUNDS.some(({ id }) => sounds[id])
 
   function startTimer() {
     unlockAudio()
@@ -1053,6 +1058,8 @@ function Play({
         ? addOpening(round, text, syllables, manual, manual ? preview : undefined)
         : addWord(round, text, syllables, manual, manual ? preview : undefined, quick.hints.map(toHintInfo))
       onChange(next)
+      // a repeated syllable puts the speaker out at once, while the judge is already typing on
+      if (!game.needsOpening && replay(next).results.at(-1)?.status === 'duplicate') eliminated()
       const sent = next.events.at(-1)
       if (!game.needsOpening && sent !== undefined && sent.type === 'word' && sent !== round.events.at(-1)) {
         // the judge goes on at once; the AI's hints are put on the word when they come
@@ -1095,19 +1102,40 @@ function Play({
           <button
             type="button"
             className="link"
-            aria-pressed={sound}
-            aria-label="เสียงหมดเวลา"
+            aria-expanded={soundsOpen}
+            aria-controls="sound-panel"
             onClick={() => {
               unlockAudio()
-              setSoundOn(!sound)
-              setSound(!sound)
+              setSoundsOpen(!soundsOpen)
             }}
           >
-            {sound ? '🔔 เสียง' : '🔕 ปิดเสียง'}
+            {anySound ? '🔔 เสียง' : '🔕 ปิดเสียง'}
           </button>
         </div>
         {undoButton}
       </div>
+      {soundsOpen && (
+        <div id="sound-panel" className="sound-panel" role="group" aria-label="เสียง">
+          {SOUNDS.map(({ id, label }) => (
+            <label key={id}>
+              <input
+                type="checkbox"
+                role="switch"
+                checked={sounds[id]}
+                onChange={() => {
+                  unlockAudio()
+                  setSoundEnabled(id, !sounds[id])
+                  setSounds({ ...sounds, [id]: !sounds[id] })
+                }}
+              />{' '}
+              <span className="sound-label">{label}</span>
+              <button type="button" className="link compact" aria-label={`ลองฟัง ${label}`} onClick={() => trySound(id)}>
+                ลองฟัง
+              </button>
+            </label>
+          ))}
+        </div>
+      )}
       <div className="cols">
       <div className="col">
       {showScores && (
