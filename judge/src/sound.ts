@@ -1,7 +1,18 @@
-// A short beep when time runs out. Browsers (iOS above all) only let a page play
-// sound after the user has touched it, so the audio is unlocked on the first touch.
+// Short sounds for the judge: time is up, and someone was put out by a repeated syllable.
+// Each can be switched on or off. Browsers (iOS above all) only let a page play sound
+// after the user has touched it, so the audio is unlocked on the first touch.
 
-const KEY = 'khamtongchueam-judge-sound'
+/** The sounds the judge can switch on and off. */
+export const SOUNDS = [
+  { id: 'timeUp', label: 'เสียงหมดเวลา' },
+  { id: 'elimination', label: 'เสียงตกรอบอัตโนมัติ (พยางค์ซ้ำ)' },
+] as const
+
+export type SoundId = (typeof SOUNDS)[number]['id']
+
+// before there was one switch for all sounds: 'off' there means every sound stays off
+const LEGACY_KEY = 'khamtongchueam-judge-sound'
+const keyOf = (id: SoundId) => `${LEGACY_KEY}-${id}`
 
 let context: AudioContext | null = null
 
@@ -25,26 +36,28 @@ export function unlockAudio() {
   if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => undefined)
 }
 
-export function soundOn(): boolean {
+export function soundEnabled(id: SoundId): boolean {
   try {
-    return localStorage.getItem(KEY) !== 'off'
+    const own = localStorage.getItem(keyOf(id))
+    if (own) return own !== 'off'
+    return localStorage.getItem(LEGACY_KEY) !== 'off'
   } catch {
     return true
   }
 }
 
-export function setSoundOn(on: boolean) {
+export function setSoundEnabled(id: SoundId, on: boolean) {
   try {
-    localStorage.setItem(KEY, on ? 'on' : 'off')
+    localStorage.setItem(keyOf(id), on ? 'on' : 'off')
   } catch {
     /* blocked: the choice just will not survive a reload */
   }
 }
 
-/** Time is up: one beep (if sound is on) and a buzz where the phone supports it. */
+/** Time is up: one beep and a buzz where the phone supports it (if this sound is on). */
 export function timeUp() {
+  if (!soundEnabled('timeUp')) return
   navigator.vibrate?.(300)
-  if (!soundOn()) return
   const ctx = audio()
   if (!ctx) return
   try {
@@ -62,5 +75,35 @@ export function timeUp() {
     osc.stop(start + 0.5)
   } catch {
     /* no sound: the screen still shows the time is up */
+  }
+}
+
+/**
+ * A word was sent and a repeated syllable put its speaker out: two low falling notes
+ * and a short buzz, so the judge notices even while typing the next word.
+ */
+export function eliminated() {
+  if (!soundEnabled('elimination')) return
+  navigator.vibrate?.([80, 60, 80])
+  const ctx = audio()
+  if (!ctx) return
+  try {
+    const start = ctx.currentTime
+    for (const [i, frequency] of [330, 220].entries()) {
+      const at = start + i * 0.2
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'triangle'
+      osc.frequency.value = frequency
+      gain.gain.setValueAtTime(0.0001, at)
+      gain.gain.exponentialRampToValueAtTime(0.35, at + 0.02)
+      gain.gain.setValueAtTime(0.35, at + 0.14)
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.2)
+      osc.connect(gain).connect(ctx.destination)
+      osc.start(at)
+      osc.stop(at + 0.2)
+    }
+  } catch {
+    /* no sound: the red notice still shows who is out */
   }
 }

@@ -1064,15 +1064,70 @@ describe('judge app', () => {
     expect(await screen.findByText('เช็กด้วยพจนานุกรมอย่างเดียว · โควตา AI หมด (กลับมา 15:00)')).toBeInTheDocument()
   })
 
-  it('turns the time-up sound off and remembers it', async () => {
-    await startWith('ออย\nบีม')
-    const toggle = () => screen.getByRole('button', { name: 'เสียงหมดเวลา' })
-    expect(toggle()).toHaveAttribute('aria-pressed', 'true')
-    fireEvent.click(toggle())
-    expect(toggle()).toHaveAttribute('aria-pressed', 'false')
-    expect(toggle()).toHaveTextContent('ปิดเสียง')
-    const { soundOn } = await import('./sound')
-    expect(soundOn()).toBe(false)
+  describe('sounds', () => {
+    const buzz = vi.fn()
+    beforeEach(() => {
+      buzz.mockClear()
+      Object.defineProperty(navigator, 'vibrate', { configurable: true, value: buzz })
+    })
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, 'vibrate')
+    })
+
+    it('switches each sound on or off on its own and remembers it', async () => {
+      await startWith('ออย\nบีม')
+      expect(screen.queryByRole('group', { name: 'เสียง' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /เสียง/ }))
+      const timeUp = () => screen.getByRole('switch', { name: /เสียงหมดเวลา/ })
+      const out = () => screen.getByRole('switch', { name: /เสียงตกรอบอัตโนมัติ/ })
+      expect(timeUp()).toBeChecked()
+      expect(out()).toBeChecked()
+      fireEvent.click(timeUp())
+      expect(timeUp()).not.toBeChecked()
+      expect(out()).toBeChecked()
+      const { soundEnabled } = await import('./sound')
+      expect(soundEnabled('timeUp')).toBe(false)
+      expect(soundEnabled('elimination')).toBe(true)
+      // the button only says "off" when every sound is off
+      expect(screen.getByRole('button', { name: /เสียง/ })).toHaveTextContent('🔔 เสียง')
+      fireEvent.click(out())
+      expect(screen.getByRole('button', { name: /เสียง/ })).toHaveTextContent('ปิดเสียง')
+    })
+
+    it('keeps the old single switch: off there means every sound stays off', async () => {
+      localStorage.setItem('khamtongchueam-judge-sound', 'off')
+      const { soundEnabled } = await import('./sound')
+      expect(soundEnabled('timeUp')).toBe(false)
+      expect(soundEnabled('elimination')).toBe(false)
+      // a choice made since wins over the old one
+      localStorage.setItem('khamtongchueam-judge-sound-elimination', 'on')
+      expect(soundEnabled('elimination')).toBe(true)
+      expect(soundEnabled('timeUp')).toBe(false)
+    })
+
+    it('sounds when a repeated syllable puts the speaker out on sending, and only then', async () => {
+      await startWith('ออย\nบีม\nเจ')
+      await submit('หาดทราย')
+      expect(buzz).not.toHaveBeenCalled() // an ordinary word
+      await submit('ทรายทอง') // repeats ทราย: บีม is out
+      expect(buzz).toHaveBeenCalledWith([80, 60, 80])
+      expect(screen.getByRole('heading', { name: 'บีม ตกรอบ' })).toBeInTheDocument()
+
+      // taking the word back is the judge's own action: no sound
+      buzz.mockClear()
+      fireEvent.click(screen.getByRole('button', { name: /^ย้อนกลับ/ }))
+      expect(buzz).not.toHaveBeenCalled()
+    })
+
+    it('stays quiet when that sound is off', async () => {
+      await startWith('ออย\nบีม\nเจ')
+      fireEvent.click(screen.getByRole('button', { name: /เสียง/ }))
+      fireEvent.click(screen.getByRole('switch', { name: /เสียงตกรอบอัตโนมัติ/ }))
+      await submit('หาดทราย')
+      await submit('ทรายทอง')
+      expect(screen.getByRole('heading', { name: 'บีม ตกรอบ' })).toBeInTheDocument()
+      expect(buzz).not.toHaveBeenCalled()
+    })
   })
 
   it('corrects the spelling of an earlier word', async () => {
