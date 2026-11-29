@@ -79,31 +79,30 @@ export function timeUp(force = false) {
 }
 
 /**
- * A word was sent and a repeated syllable put its speaker out: two falling notes
- * and a short buzz, so the judge notices even while typing the next word.
+ * A word was sent and a repeated syllable put its speaker out: two quick high beeps
+ * and a matching buzz, an alert that cannot be mistaken for the one long time-up beep,
+ * so the judge notices even while typing the next word.
  */
 export function eliminated(force = false) {
   if (!force && !soundEnabled('elimination')) return
-  navigator.vibrate?.([80, 60, 80])
+  navigator.vibrate?.([120, 80, 120])
   const ctx = audio()
   if (!ctx) return
   try {
     const start = ctx.currentTime
-    // square waves like the time-up beep, and well above 400 Hz: phone speakers play
-    // a soft triangle wave at 220-330 Hz very quietly
-    for (const [i, frequency] of [660, 440].entries()) {
-      const at = start + i * 0.24
+    for (let i = 0; i < 2; i++) {
+      const at = start + i * 0.2
       const osc = ctx.createOscillator()
       const gain = ctx.createGain()
       osc.type = 'square'
-      osc.frequency.value = frequency
+      osc.frequency.value = 988
       gain.gain.setValueAtTime(0.0001, at)
       gain.gain.exponentialRampToValueAtTime(0.3, at + 0.02)
-      gain.gain.setValueAtTime(0.3, at + 0.18)
-      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.24)
+      gain.gain.setValueAtTime(0.3, at + 0.06)
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.12)
       osc.connect(gain).connect(ctx.destination)
       osc.start(at)
-      osc.stop(at + 0.24)
+      osc.stop(at + 0.12)
     }
   } catch {
     /* no sound: the red notice still shows who is out */

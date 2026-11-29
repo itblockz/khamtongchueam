@@ -1103,7 +1103,7 @@ describe('judge app', () => {
       fireEvent.click(screen.getByRole('button', { name: 'ลองฟัง เสียงหมดเวลา' }))
       expect(buzz).toHaveBeenLastCalledWith(300)
       fireEvent.click(screen.getByRole('button', { name: 'ลองฟัง เสียงตกรอบอัตโนมัติ (พยางค์ซ้ำ)' }))
-      expect(buzz).toHaveBeenLastCalledWith([80, 60, 80])
+      expect(buzz).toHaveBeenLastCalledWith([120, 80, 120])
       // trying a sound does not switch it on
       expect(screen.getByRole('switch', { name: /เสียงหมดเวลา/ })).not.toBeChecked()
     })
@@ -1124,7 +1124,7 @@ describe('judge app', () => {
       await submit('หาดทราย')
       expect(buzz).not.toHaveBeenCalled() // an ordinary word
       await submit('ทรายทอง') // repeats ทราย: บีม is out
-      expect(buzz).toHaveBeenCalledWith([80, 60, 80])
+      expect(buzz).toHaveBeenCalledWith([120, 80, 120])
       expect(screen.getByRole('heading', { name: 'บีม ตกรอบ' })).toBeInTheDocument()
 
       // taking the word back is the judge's own action: no sound
