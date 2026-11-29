@@ -1,5 +1,6 @@
 """Gemini, for the judge's hints: is the word a noun here, and is it a translation of
-the word before it. Asked when the word is sent; the answer is only a hint.
+the word before it. Both are asked in one call when the word is sent; the answer is
+only a hint.
 Without GEMINI_API_KEY, or if Gemini is slow or fails, the dictionaries are used.
 """
 from __future__ import annotations
@@ -17,30 +18,36 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-NOUN_PROMPT = """In a Thai word-chain game every word must be a noun. A word counts if it has at least one sense that can be a noun (proper nouns, names of people, places, brands, games and characters count). The previous word is given only as context: it may show which sense the player meant (e.g. after ซ้าย, the word ขวา can mean ด้านขวา, a noun).
-Answer noun: true if the word can be a noun here, false only if it cannot be a noun.
+# One question for both rules (measured on Gemma 4 26B: the same accuracy as two separate
+# questions, half the calls, so twice the games fit in the free quota).
+PROMPT = """In a Thai word-chain game two rules apply to each word, given with the word before it ("previous > word").
+1. noun: every word must be a noun. A word counts if it has at least one sense that can be a noun (proper nouns, names of people, places, brands, games and characters count). The previous word is context only: it may show which sense the player meant. noun is false only if the word cannot be a noun (a verb, adjective or adverb only).
+2. translation: a player may not say a word that is a translation of the previous word between Thai and English (e.g. หมา after ด็อก, or ด็อก after หมา: ด็อก is "dog" written in Thai). Words that are only related in meaning, or Thai synonyms, are NOT translations. translation is true only if one word is an English word written in Thai script and the other is the Thai word with that same meaning; english is that English word in lowercase (null if translation is false).
 Examples (not to be answered):
-ซ้าย > ขวา: true (ด้านขวา)
-แม่น้ำ > ไหล: false (a verb only)
-ดอกไม้ > สวย: false (an adjective only)
-เพื่อน > สมชาย: true (a name)
-ร้านค้า > ซื้อ: false (a verb only)
-อาหาร > ข้าว: true
-ท้องฟ้า > สีฟ้า: true (the colour, a noun)
-เสื้อ > ยูนิโคล่: true (a brand)
+ซ้าย > ขวา: noun true, translation false
+แม่น้ำ > ไหล: noun false, translation false
+ดอกไม้ > สวย: noun false, translation false
+เพื่อน > สมชาย: noun true, translation false
+ร้านค้า > ซื้อ: noun false, translation false
+ถนน > ขับ: noun false, translation false
+สวน > ปลูก: noun false, translation false
+ห้อง > สะอาด: noun false, translation false
+ประตู > ปิด: noun false, translation false
+อาหาร > ข้าว: noun true, translation false
+ท้องฟ้า > สีฟ้า: noun true, translation false
+เสื้อ > ยูนิโคล่: noun true, translation false
+นาฬิกา > วอตช์: noun true, translation true, english watch
 Now answer for:
 {previous} > {word}"""
 
-TRANSLATION_PROMPT = """In a Thai word-chain game, a player is not allowed to say a word that is a translation of the previous word between Thai and English (e.g. หมา after ด็อก, or ด็อก after หมา: ด็อก is "dog" written in Thai). Words that are only related in meaning, or Thai synonyms, are NOT translations.
-For each pair "previous > word", answer translation: true only if one word is an English word written in Thai script and the other is the Thai word with that same meaning, and english: that English word in lowercase (null if not a translation).
-Pairs:
-{previous} > {word}"""
-
-NOUN_SCHEMA = {'type': 'OBJECT', 'properties': {'noun': {'type': 'BOOLEAN'}}, 'required': ['noun']}
-TRANSLATION_SCHEMA = {
+SCHEMA = {
   'type': 'OBJECT',
-  'properties': {'translation': {'type': 'BOOLEAN'}, 'english': {'type': 'STRING', 'nullable': True}},
-  'required': ['translation', 'english'],
+  'properties': {
+    'noun': {'type': 'BOOLEAN'},
+    'translation': {'type': 'BOOLEAN'},
+    'english': {'type': 'STRING', 'nullable': True},
+  },
+  'required': ['noun', 'translation', 'english'],
 }
 
 
@@ -55,7 +62,7 @@ CACHE_SIZE = 5000
 _pool = ThreadPoolExecutor(max_workers=4)
 _lock = threading.Lock()
 _calls: list[float] = []
-_cache: OrderedDict[tuple[str, str, str], dict] = OrderedDict()
+_cache: OrderedDict[tuple[str, str], dict] = OrderedDict()
 # After a 429, Gemini is not asked again until this time (epoch seconds).
 _resting_until = 0.0
 
@@ -99,10 +106,19 @@ def _allow_call() -> bool:
     return True
 
 
-def _ask(prompt: str, schema: dict, previous: str, word: str) -> tuple[dict | None, str | None]:
-  """The answer, or None and why not: 'quota' (resting after a 429, or our own cap) or 'error'."""
+def _parse(text: str) -> dict:
+  """The first JSON object in the answer: Gemma sometimes adds more text after it."""
+  answer, _end = json.JSONDecoder().raw_decode(text.strip())
+  if not isinstance(answer, dict):
+    raise ValueError('not an object')
+  return answer
+
+
+def _ask(previous: str, word: str) -> tuple[dict | None, str | None]:
+  """The answer, or None and why not: 'quota' (resting after a 429, or our own cap),
+  'timeout' or 'error'."""
   global _resting_until
-  key = (prompt[:20], previous, word)
+  key = (previous, word)
   with _lock:
     if key in _cache:
       _cache.move_to_end(key)
@@ -114,8 +130,8 @@ def _ask(prompt: str, schema: dict, previous: str, word: str) -> tuple[dict | No
       f'https://generativelanguage.googleapis.com/v1beta/models/{model()}:generateContent',
       headers={'Content-Type': 'application/json', 'x-goog-api-key': os.environ['GEMINI_API_KEY'].strip()},
       json={
-        'contents': [{'parts': [{'text': prompt.format(previous=previous or '(none)', word=word)}]}],
-        'generationConfig': {'responseMimeType': 'application/json', 'responseSchema': schema, 'temperature': 0},
+        'contents': [{'parts': [{'text': PROMPT.format(previous=previous or '(none)', word=word)}]}],
+        'generationConfig': {'responseMimeType': 'application/json', 'responseSchema': SCHEMA, 'temperature': 0},
       },
       timeout=TIMEOUT_SECONDS,
     )
@@ -127,7 +143,7 @@ def _ask(prompt: str, schema: dict, previous: str, word: str) -> tuple[dict | No
     if response.status_code >= 300:
       logger.warning('gemini %s: %s', response.status_code, response.text[:200])
       return None, 'error'
-    answer = json.loads(response.json()['candidates'][0]['content']['parts'][0]['text'])
+    answer = _parse(response.json()['candidates'][0]['content']['parts'][0]['text'])
   except requests.Timeout:
     return None, 'timeout'
   except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as error:
@@ -155,7 +171,7 @@ class Verdict(dict):
 
 
 def check(previous: str | None, word: str) -> Verdict:
-  """Ask both questions at once, waiting at most TIMEOUT_SECONDS. Missing answers are None."""
+  """Ask both questions in one call, waiting at most TIMEOUT_SECONDS. Missing answers are None."""
   verdict = Verdict(noun=None, translation=None, answered=False, reason=None)
   if not enabled():
     verdict['reason'] = 'off'
@@ -163,32 +179,20 @@ def check(previous: str | None, word: str) -> Verdict:
   if resting_until() is not None:
     verdict['reason'] = 'quota'
     return verdict
-  noun_job = _pool.submit(_ask, NOUN_PROMPT, NOUN_SCHEMA, previous or '', word)
-  translation_job = _pool.submit(_ask, TRANSLATION_PROMPT, TRANSLATION_SCHEMA, previous, word) if previous else None
-  deadline = time.monotonic() + TIMEOUT_SECONDS + 0.5
-  reasons: list[str] = []
+  job = _pool.submit(_ask, previous or '', word)
   try:
-    noun, reason = noun_job.result(timeout=max(0.1, deadline - time.monotonic()))
-    if noun is not None:
-      verdict['noun'] = bool(noun.get('noun'))
-      verdict['answered'] = True
-    elif reason:
-      reasons.append(reason)
+    answer, reason = job.result(timeout=TIMEOUT_SECONDS + 0.5)
   except FutureTimeout:
-    reasons.append('timeout')
-  if translation_job is not None:
-    try:
-      found, reason = translation_job.result(timeout=max(0.1, deadline - time.monotonic()))
-      if found is not None:
-        verdict['answered'] = True
-        english = (found.get('english') or '').strip().lower()
-        if found.get('translation') and english:
-          verdict['translation'] = english
-      elif reason:
-        reasons.append(reason)
-    except FutureTimeout:
-      reasons.append('timeout')
-  if not verdict['answered']:
-    # the most telling reason first: a used-up quota explains a timeout too
-    verdict['reason'] = next((r for r in ('quota', 'timeout', 'error') if r in reasons), 'error')
+    verdict['reason'] = 'timeout'
+    return verdict
+  if answer is None:
+    verdict['reason'] = reason or 'error'
+    return verdict
+  verdict['answered'] = True
+  if isinstance(answer.get('noun'), bool):
+    verdict['noun'] = answer['noun']
+  english = (answer.get('english') or '').strip().lower() if isinstance(answer.get('english'), str) else ''
+  # no word before: nothing to be a translation of
+  if previous and answer.get('translation') is True and english:
+    verdict['translation'] = english
   return verdict

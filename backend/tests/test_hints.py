@@ -134,3 +134,46 @@ def test_a_slow_gemini_is_a_timeout(monkeypatch) -> None:
     assert check_word('หมา', 'ด็อก', ask_model=True)[1] == {'by': 'dictionary', 'reason': 'timeout'}
   finally:
     llm.reset_for_tests()
+
+
+def _gemini(text: str) -> '_Response':
+  return _Response(200, {'candidates': [{'content': {'parts': [{'text': text}]}}]})
+
+
+def test_both_questions_are_asked_in_one_call(monkeypatch) -> None:
+  from backend.app import llm
+
+  monkeypatch.setenv('GEMINI_API_KEY', 'test')
+  llm.reset_for_tests()
+  calls = []
+
+  def post(*args, **kwargs):
+    calls.append(kwargs['json']['contents'][0]['parts'][0]['text'])
+    return _gemini('{"noun": true, "translation": true, "english": "Dog"}')
+
+  monkeypatch.setattr(llm.requests, 'post', post)
+  try:
+    verdict = llm.check('ด็อก', 'หมาน้อย')
+    assert verdict == {'noun': True, 'translation': 'dog', 'answered': True, 'reason': None}
+    assert len(calls) == 1 and calls[0].endswith('ด็อก > หมาน้อย')
+    # asked again: the answer is kept, no new call
+    assert llm.check('ด็อก', 'หมาน้อย')['translation'] == 'dog'
+    assert len(calls) == 1
+    # nothing before the word: it cannot be a translation of anything
+    assert llm.check(None, 'หมาน้อย')['translation'] is None
+  finally:
+    llm.reset_for_tests()
+
+
+def test_text_after_the_json_is_ignored_and_a_bad_answer_is_an_error(monkeypatch) -> None:
+  from backend.app import llm
+
+  monkeypatch.setenv('GEMINI_API_KEY', 'test')
+  llm.reset_for_tests()
+  answers = iter(['{"noun": false, "translation": false, "english": null}\n{"noun": true}', 'not json at all'])
+  monkeypatch.setattr(llm.requests, 'post', lambda *args, **kwargs: _gemini(next(answers)))
+  try:
+    assert llm.check('ข้าว', 'กิน') == {'noun': False, 'translation': None, 'answered': True, 'reason': None}
+    assert llm.check('ข้าว', 'นอน') == {'noun': None, 'translation': None, 'answered': False, 'reason': 'error'}
+  finally:
+    llm.reset_for_tests()
