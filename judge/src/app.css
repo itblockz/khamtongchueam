@@ -843,3 +843,11 @@ button.suggest-chip.group {
   min-height: 0;
   margin: 0;
 }
+
+.sound-panel .sound-label {
+  flex: 1;
+}
+
+.sound-panel button.link {
+  min-height: 36px;
+}

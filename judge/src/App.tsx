@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { SegmentError, segment, segmentWithHints, uploadGame, type WordChecked, type WordHint } from './api'
-import { SOUNDS, eliminated, setSoundEnabled, soundEnabled, timeUp, unlockAudio, type SoundId } from './sound'
+import { SOUNDS, eliminated, setSoundEnabled, soundEnabled, timeUp, trySound, unlockAudio, type SoundId } from './sound'
 import {
   deleteAccount,
   pullGames,
@@ -1128,7 +1128,10 @@ function Play({
                   setSounds({ ...sounds, [id]: !sounds[id] })
                 }}
               />{' '}
-              {label}
+              <span className="sound-label">{label}</span>
+              <button type="button" className="link compact" aria-label={`ลองฟัง ${label}`} onClick={() => trySound(id)}>
+                ลองฟัง
+              </button>
             </label>
           ))}
         </div>

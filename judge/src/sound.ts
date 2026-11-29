@@ -54,9 +54,9 @@ export function setSoundEnabled(id: SoundId, on: boolean) {
   }
 }
 
-/** Time is up: one beep and a buzz where the phone supports it (if this sound is on). */
-export function timeUp() {
-  if (!soundEnabled('timeUp')) return
+/** Time is up: one beep and a buzz where the phone supports it (if this sound is on, or `force`d to try it). */
+export function timeUp(force = false) {
+  if (!force && !soundEnabled('timeUp')) return
   navigator.vibrate?.(300)
   const ctx = audio()
   if (!ctx) return
@@ -82,8 +82,8 @@ export function timeUp() {
  * A word was sent and a repeated syllable put its speaker out: two low falling notes
  * and a short buzz, so the judge notices even while typing the next word.
  */
-export function eliminated() {
-  if (!soundEnabled('elimination')) return
+export function eliminated(force = false) {
+  if (!force && !soundEnabled('elimination')) return
   navigator.vibrate?.([80, 60, 80])
   const ctx = audio()
   if (!ctx) return
@@ -106,4 +106,11 @@ export function eliminated() {
   } catch {
     /* no sound: the red notice still shows who is out */
   }
+}
+
+/** Play a sound for the judge to try, whether or not it is switched on. */
+export function trySound(id: SoundId) {
+  unlockAudio()
+  if (id === 'timeUp') timeUp(true)
+  else eliminated(true)
 }

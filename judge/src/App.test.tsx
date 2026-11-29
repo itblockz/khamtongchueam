@@ -1077,7 +1077,7 @@ describe('judge app', () => {
     it('switches each sound on or off on its own and remembers it', async () => {
       await startWith('ออย\nบีม')
       expect(screen.queryByRole('group', { name: 'เสียง' })).not.toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: /เสียง/ }))
+      fireEvent.click(screen.getByRole('button', { name: /^(🔔 เสียง|🔕 ปิดเสียง)$/ }))
       const timeUp = () => screen.getByRole('switch', { name: /เสียงหมดเวลา/ })
       const out = () => screen.getByRole('switch', { name: /เสียงตกรอบอัตโนมัติ/ })
       expect(timeUp()).toBeChecked()
@@ -1089,9 +1089,23 @@ describe('judge app', () => {
       expect(soundEnabled('timeUp')).toBe(false)
       expect(soundEnabled('elimination')).toBe(true)
       // the button only says "off" when every sound is off
-      expect(screen.getByRole('button', { name: /เสียง/ })).toHaveTextContent('🔔 เสียง')
+      expect(screen.getByRole('button', { name: /^(🔔 เสียง|🔕 ปิดเสียง)$/ })).toHaveTextContent('🔔 เสียง')
       fireEvent.click(out())
-      expect(screen.getByRole('button', { name: /เสียง/ })).toHaveTextContent('ปิดเสียง')
+      expect(screen.getByRole('button', { name: /^(🔔 เสียง|🔕 ปิดเสียง)$/ })).toHaveTextContent('ปิดเสียง')
+    })
+
+    it('lets the judge try each sound, even when its switch is off', async () => {
+      await startWith('ออย\nบีม')
+      fireEvent.click(screen.getByRole('button', { name: /^(🔔 เสียง|🔕 ปิดเสียง)$/ }))
+      fireEvent.click(screen.getByRole('switch', { name: /เสียงหมดเวลา/ }))
+      fireEvent.click(screen.getByRole('switch', { name: /เสียงตกรอบอัตโนมัติ/ }))
+      expect(screen.getByRole('button', { name: /^(🔔 เสียง|🔕 ปิดเสียง)$/ })).toHaveTextContent('ปิดเสียง')
+      fireEvent.click(screen.getByRole('button', { name: 'ลองฟัง เสียงหมดเวลา' }))
+      expect(buzz).toHaveBeenLastCalledWith(300)
+      fireEvent.click(screen.getByRole('button', { name: 'ลองฟัง เสียงตกรอบอัตโนมัติ (พยางค์ซ้ำ)' }))
+      expect(buzz).toHaveBeenLastCalledWith([80, 60, 80])
+      // trying a sound does not switch it on
+      expect(screen.getByRole('switch', { name: /เสียงหมดเวลา/ })).not.toBeChecked()
     })
 
     it('keeps the old single switch: off there means every sound stays off', async () => {
@@ -1121,7 +1135,7 @@ describe('judge app', () => {
 
     it('stays quiet when that sound is off', async () => {
       await startWith('ออย\nบีม\nเจ')
-      fireEvent.click(screen.getByRole('button', { name: /เสียง/ }))
+      fireEvent.click(screen.getByRole('button', { name: /^(🔔 เสียง|🔕 ปิดเสียง)$/ }))
       fireEvent.click(screen.getByRole('switch', { name: /เสียงตกรอบอัตโนมัติ/ }))
       await submit('หาดทราย')
       await submit('ทรายทอง')
